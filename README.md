@@ -1,6 +1,6 @@
 # cbpi4-BrewVision
 
-This provides a CraftBeerPi plugin that listens for temperatur updates from another python script. A separate script connects to the Blichmann BrewVision device (a Bluetooth thermometer) and pushes readings up to craftbeerpi.
+This provides a CraftBeerPi plugin that listens for temperature updates from another python script. A separate script connects to the Blichmann BrewVision device (a Bluetooth thermometer) and pushes readings up to craftbeerpi.
 
 
 
