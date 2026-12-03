@@ -8,6 +8,7 @@ version = "0.3.0"
 description = "CraftBeerPi4 listener for Blichmann BrewVision readings"
 readme = "README.md"
 license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.8"
 authors = [
     { name = "Brian Thompson" },
