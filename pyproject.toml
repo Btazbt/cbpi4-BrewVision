@@ -32,21 +32,31 @@ classifiers = [
 ]
 dependencies = []
 
+[project.optional-dependencies]
+collector = ["bleak", "dbus-next"]
+
 [project.urls]
 Homepage = "https://github.com/Btazbt/cbpi4-BrewVision"
 Repository = "https://github.com/Btazbt/cbpi4-BrewVision"
 Issues = "https://github.com/Btazbt/cbpi4-BrewVision/issues"
 
+[project.scripts]
+brewvision-collector = "cbpi4_BrewVision.collector:main"
+brewvision-scan = "cbpi4_BrewVision.scan:main"
+
 [project.entry-points."cbpi4"]
 BrewVision = "cbpi4_BrewVision:setup"
 
-# Only the plugin package is installed. Top-level scripts such as
-# brewvision_collector.py and test_brewvision.py stay out of the wheel.
+# Install only the plugin package. Root wrappers and tests/ stay out of the
+# wheel as top-level importable modules.
 [tool.setuptools]
 packages = ["cbpi4_BrewVision"]
 include-package-data = true
 
-# Every non-Python file under the package (config.yaml, static assets, and
-# anything added later) is shipped in both the sdist and the wheel.
+# Non-Python files under the package (config.yaml, static assets, and
+# anything added later) are shipped in both the sdist and the wheel.
 [tool.setuptools.package-data]
 cbpi4_BrewVision = ["*", "**/*"]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["**/__pycache__/*", "**/*.py[cod]", "**/.DS_Store"]

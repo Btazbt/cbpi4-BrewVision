@@ -1,3 +1,9 @@
 include README.md
+include LICENSE
 include pyproject.toml
+include brewvision_collector.py
 recursive-include cbpi4_BrewVision *
+recursive-include tests *
+global-exclude *.py[cod]
+global-exclude __pycache__
+global-exclude .DS_Store

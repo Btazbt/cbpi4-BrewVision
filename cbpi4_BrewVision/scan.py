@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """
-Standalone test script for Blichmann BrewVision thermometer.
-Run this on your Raspberry Pi to verify temperature reading before using the CBPi plugin.
+BrewVision MAC / temperature scanner.
+
+Run this on your Raspberry Pi to find the BrewVision MAC address and verify
+temperature reading before configuring the CraftBeerPi sensor.
+
+Requires: bleak
+  pip install "cbpi4-BrewVision[collector]"
 
 Usage:
-    python3 test_brewvision.py [MAC]
-    python3 test_brewvision.py D0:B5:C2:AE:6B:3A
+    brewvision-scan
+    brewvision-scan D0:B5:C2:AE:6B:3A
 """
 
 import asyncio
@@ -29,7 +34,7 @@ def notification_handler(sender, data: bytearray):
         print(f"  Notification → {temp_c:.1f} °C  /  {temp_f:.1f} °F   (raw: {data.hex()})")
 
 
-async def main(mac: str):
+async def run(mac: str):
     print(f"Connecting to BrewVision ({mac}) ...")
     print("(Make sure the device is powered on)")
 
@@ -61,9 +66,15 @@ async def main(mac: str):
             await asyncio.sleep(1)
 
 
-if __name__ == "__main__":
-    mac = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_MAC
+def main(argv=None):
+    """Console script entry point for brewvision-scan."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    mac = args[0] if args else DEFAULT_MAC
     try:
-        asyncio.run(main(mac))
+        asyncio.run(run(mac))
     except KeyboardInterrupt:
         print("\nStopped.")
+
+
+if __name__ == "__main__":
+    main()
