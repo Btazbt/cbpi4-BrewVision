@@ -13,16 +13,37 @@ This provides a CraftBeerPi plugin that listens for temperature updates from ano
 
 ## Install the plugin
 
+From PyPI:
+
 ```bash
-cd cbpi4-BrewVision
+pip install cbpi4-BrewVision
+```
+
+Or the current GitHub `main` branch:
+
+```bash
+pip install https://github.com/Btazbt/cbpi4-BrewVision/archive/main.zip
+```
+
+PyPI is updated when a GitHub release is published. Until that first release, use the GitHub zip command.
+
+CraftBeerPi installed with pipx:
+
+```bash
+pipx runpip cbpi4 install cbpi4-BrewVision
+# or: pipx runpip cbpi4 install https://github.com/Btazbt/cbpi4-BrewVision/archive/main.zip
+```
+
+Local checkout:
+
+```bash
 pip install -e .
 # or: pipx runpip cbpi4 install -e .
-# or: pipx runpip cbpi4 install --force-reinstall ~/cbpi4/cbpi4-BrewVision
+```
 
 Restart CraftBeerPi. Add a sensor of type **BrewVision**:
 
-- MAC Address: `D0:B5:C2:AE:6B:3A` (blank accepts any)
-#use the test_brewvision.py to find the MAC address for your BrewVision
+- MAC Address: `D0:B5:C2:AE:6B:3A` (blank accepts any). Use `test_brewvision.py` to find the MAC address for your BrewVision.
 - Listen Host: `127.0.0.1`
 - Listen Port: `5599`
 - Unit: `F` or `C`
