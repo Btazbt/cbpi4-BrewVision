@@ -7,7 +7,7 @@ name = "cbpi4-BrewVision"
 version = "0.3.0"
 description = "CraftBeerPi4 listener for Blichmann BrewVision readings"
 readme = "README.md"
-license = "GPL-3.0-only"
+license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.8"
 authors = [
@@ -60,3 +60,8 @@ cbpi4_BrewVision = ["*", "**/*"]
 
 [tool.setuptools.exclude-package-data]
 "*" = ["**/__pycache__/*", "**/*.py[cod]", "**/.DS_Store"]
+
+# tests/test_brewvision.py is the Bluetooth scanner CLI, not a pytest module.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--ignore=tests/test_brewvision.py"
