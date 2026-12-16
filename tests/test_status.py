@@ -86,6 +86,14 @@ def _write_cmdline(proc_root, pid, cmdline):
             True,
         ),
         (
+            b"/opt/venv/bin/python\x00/opt/venv/bin/brewvision-collector\x00--mac\x00AA:BB:CC:DD:EE:FF\x00--host\x00127.0.0.1\x00--port\x005599\x00",
+            True,
+        ),
+        (
+            b"/opt/venv/bin/brewvision-collector\x00--mac\x00AA:BB:CC:DD:EE:FF\x00",
+            True,
+        ),
+        (
             b"vim\x00/home/pi/brewvision_collector.py\x00",
             False,
         ),

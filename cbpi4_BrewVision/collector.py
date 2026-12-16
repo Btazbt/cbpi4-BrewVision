@@ -37,11 +37,13 @@ Requires: bleak, dbus-next
   pip install "cbpi4-BrewVision[collector]"
 
 Usage:
-    sudo $(which brewvision-collector) ##:##:##:##:##:##
-    sudo $(which brewvision-collector) ##:##:##:##:##:## 127.0.0.1 5599
-    sudo $(which brewvision-collector) --force-legacy --unpair --mac ##:##:##:##:##:##
+    brewvision-collector install-service --mac ##:##:##:##:##:##
+    brewvision-collector uninstall-service
+    # debugging only, after stopping the service:
+    brewvision-collector --mac ##:##:##:##:##:##
+    brewvision-collector --force-legacy --unpair --mac ##:##:##:##:##:##
     # from a checkout, the root wrapper calls this module:
-    sudo python3 brewvision_collector.py ##:##:##:##:##:##
+    python3 brewvision_collector.py ##:##:##:##:##:##
 """
 
 # Do not add `from __future__ import annotations` in this file. dbus-next
@@ -1141,10 +1143,14 @@ def parse_args(argv):
         description="Push Blichmann BrewVision BLE readings to CraftBeerPi.",
         epilog=(
             "Examples:\n"
-            "  sudo $(which brewvision-collector) ##:##:##:##:##:##\n"
-            "  sudo $(which brewvision-collector) ##:##:##:##:##:## 127.0.0.1 5599\n"
-            "  sudo $(which brewvision-collector) --force-legacy --unpair --mac ##:##:##:##:##:##\n"
+            "  brewvision-collector install-service --mac ##:##:##:##:##:##\n"
+            "  brewvision-collector uninstall-service\n"
+            "  brewvision-collector --mac ##:##:##:##:##:##\n"
+            "  brewvision-collector ##:##:##:##:##:## 127.0.0.1 5599\n"
+            "  brewvision-collector --force-legacy --unpair --mac ##:##:##:##:##:##\n"
             "\n"
+            "install-service is how the collector should be started. The last three\n"
+            "examples are for a one-off debug run with the service stopped.\n"
             "%s is a placeholder and is rejected. There is no built-in MAC.\n"
             "--force-legacy power-cycles the adapter once (other BLE devices drop).\n"
             "--unpair removes this thermometer's BlueZ device once.\n" % PLACEHOLDER_MAC
@@ -1229,7 +1235,12 @@ async def amain(args):
 
 def main(argv=None):
     """Console script entry point for brewvision-collector."""
-    args = parse_args(sys.argv[1:] if argv is None else argv)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    from .service import run_cli, service_requested
+
+    if service_requested(argv):
+        raise SystemExit(run_cli(argv))
+    args = parse_args(argv)
     configure_push_target(args.host, args.port, args.mac)
     _require_ble()
     try:
