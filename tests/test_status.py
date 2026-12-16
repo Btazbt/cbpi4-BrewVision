@@ -371,7 +371,7 @@ def test_data_sensor_timeout_and_transition(monkeypatch):
 
     monkeypatch.setattr(plugin.asyncio, "sleep", sleep)
     asyncio.run(sensor.run())
-    # age 10s -> Received; age 40s with a 30s timeout -> No data
+    # age 10s -> 1; age 40s with a 30s timeout -> 0
     assert sensor.updates == [DATA_RECEIVED, DATA_NO_DATA]
     assert cbpi.notes == [
         ("BrewVision data", "No data received", NotificationType.WARNING)
@@ -388,6 +388,74 @@ def test_data_sensor_with_no_line_stays_no_data(monkeypatch):
     asyncio.run(sensor.run())
     assert sensor.updates == [DATA_NO_DATA, DATA_NO_DATA]
     assert cbpi.notes == []
+
+
+def _assert_numeric_status(value):
+    """cbpi4gui formats this as a number. A string blanks Hardware -> Sensors.
+
+    ``bool`` is a subclass of ``int``, so check the exact type. ``True`` is
+    not a sensor reading.
+    """
+    assert type(value) in (int, float)
+    assert value in (0, 1)
+
+
+def test_status_sensor_values_are_numbers(monkeypatch):
+    collector = plugin.BrewVisionCollectorStatus(None, "proc", {"Interval": 5})
+    data = plugin.BrewVisionDataStatus(None, "data", {"Timeout": 30, "Interval": 5})
+    # Default before the first check is the number 0.
+    assert collector.get_state() == {"value": 0}
+    assert data.get_state() == {"value": 0}
+    _assert_numeric_status(collector.get_state()["value"])
+    _assert_numeric_status(data.get_state()["value"])
+
+    state = {"running": False}
+    monkeypatch.setattr(plugin, "collector_process_running", lambda: state["running"])
+    notes = _Notes()
+    collector.cbpi = notes
+    collector.running = True
+
+    async def collector_sleep(_seconds):
+        if not state["running"]:
+            state["running"] = True
+            return
+        collector.running = False
+
+    monkeypatch.setattr(plugin.asyncio, "sleep", collector_sleep)
+    asyncio.run(collector.run())
+    assert collector.updates == [0, 1]
+    for value in collector.updates:
+        _assert_numeric_status(value)
+    assert collector.get_state() == {"value": 1}
+    assert notes.notes == [
+        ("BrewVision collector", "Collector is running", NotificationType.SUCCESS)
+    ]
+    assert all(isinstance(message, str) for _title, message, _kind in notes.notes)
+
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(plugin.time, "monotonic", lambda: clock["t"])
+    data_notes = _Notes()
+    data.cbpi = data_notes
+    data._hub = plugin._Hub("127.0.0.1", 5599)
+    data._hub.last_line_at = 990.0
+    data.running = True
+
+    async def data_sleep(_seconds):
+        if clock["t"] == 1000.0:
+            clock["t"] = 1030.0
+            return
+        data.running = False
+
+    monkeypatch.setattr(plugin.asyncio, "sleep", data_sleep)
+    asyncio.run(data.run())
+    assert data.updates == [1, 0]
+    for value in data.updates:
+        _assert_numeric_status(value)
+    assert data.get_state() == {"value": 0}
+    assert data_notes.notes == [
+        ("BrewVision data", "No data received", NotificationType.WARNING)
+    ]
+    assert all(isinstance(message, str) for _title, message, _kind in data_notes.notes)
 
 
 def test_listener_records_lines_and_still_delivers_json():
