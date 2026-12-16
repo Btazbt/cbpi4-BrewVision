@@ -16,7 +16,7 @@
 """Collector process and listener-data status.
 
 No CraftBeerPi import and no Bluetooth import. The plugin sensors call
-these helpers and push the short labels into the CraftBeerPi UI.
+these helpers and push ``1`` or ``0`` into the CraftBeerPi UI.
 
 There is no controller.py. The process check looks for the collector
 command line (``brewvision-collector`` or ``brewvision_collector.py``),
@@ -27,10 +27,12 @@ import os
 import re
 
 # Values shown in the CraftBeerPi sensor table and dashboard.
-PROCESS_RUNNING = "Running"
-PROCESS_NOT_RUNNING = "Not running"
-DATA_RECEIVED = "Received"
-DATA_NO_DATA = "No data"
+# Integers, never strings: stock cbpi4gui formats the value as a number,
+# and a text payload blanks Hardware -> Sensors.
+PROCESS_RUNNING = 1
+PROCESS_NOT_RUNNING = 0
+DATA_RECEIVED = 1
+DATA_NO_DATA = 0
 
 DEFAULT_DATA_TIMEOUT_S = 60
 DEFAULT_CHECK_INTERVAL_S = 5
@@ -136,6 +138,7 @@ def collector_process_running(proc_root="/proc"):
 
 
 def process_label(running):
+    """``1`` when the collector process is running, else ``0``."""
     if running:
         return PROCESS_RUNNING
     return PROCESS_NOT_RUNNING
@@ -160,7 +163,7 @@ def positive_seconds(value, default):
 
 
 def data_label(last_line_at, now, timeout_s):
-    """``Received`` when a line arrived within ``timeout_s`` seconds.
+    """``1`` when a line arrived within ``timeout_s`` seconds, else ``0``.
 
     ``last_line_at`` and ``now`` are monotonic timestamps. ``None`` means
     the listener has not seen a line yet.

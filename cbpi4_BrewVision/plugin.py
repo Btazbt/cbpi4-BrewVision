@@ -26,13 +26,15 @@ real MAC address. Default listen address is 127.0.0.1:5599.
 
 There is no controller.py. Collector status is two sensors:
 
-* BrewVision Collector Status — Running / Not running, from the process
-  command line (works if the collector is root or in another venv).
-* BrewVision Data Status — Received / No data, from the last line this
-  listener accepted within Timeout seconds.
+* BrewVision Collector Status — 1 when the collector process is running,
+  0 when it is not (works if the collector is root or in another venv).
+* BrewVision Data Status — 1 when this listener accepted a line within
+  Timeout seconds, 0 when it has not.
 
-CraftBeerPi shows those strings in the sensor Value column (and on a
-dashboard sensor widget). Sensor properties stay configuration inputs.
+CraftBeerPi shows those numbers in the sensor Value column (and on a
+dashboard sensor widget). The values are numbers, never text: stock
+cbpi4gui formats sensor values as numbers. Sensor properties stay
+configuration inputs. Toasts on a change stay human-readable sentences.
 """
 from __future__ import annotations
 
@@ -343,7 +345,12 @@ def _notify(cbpi, title, message, good):
 
 
 class _StatusSensor(CBPiSensor):
-    """Push a short status string. Properties on the subclass stay inputs."""
+    """Push 1 or 0. Properties on the subclass stay inputs.
+
+    Stock CraftBeerPi formats sensor values as numbers. A text value
+    blanks Hardware -> Sensors, so ``value`` is always an int, including
+    before the first check. Change toasts use the message strings below.
+    """
 
     title = "BrewVision"
     stopped_message = "Not running"
@@ -351,7 +358,7 @@ class _StatusSensor(CBPiSensor):
 
     def __init__(self, cbpi, id, props):
         super(_StatusSensor, self).__init__(cbpi, id, props)
-        self.value = ""
+        self.value = 0
         self._announced = False
         self.interval = positive_seconds(
             self.props.get("Interval", DEFAULT_CHECK_INTERVAL_S),
@@ -395,7 +402,7 @@ class _StatusSensor(CBPiSensor):
     ),
 ])
 class BrewVisionCollectorStatus(_StatusSensor):
-    """Running when brewvision-collector is on a process command line."""
+    """1 when brewvision-collector is on a process command line, else 0."""
 
     title = "BrewVision collector"
     running_message = "Collector is running"
@@ -432,7 +439,7 @@ class BrewVisionCollectorStatus(_StatusSensor):
         label="Timeout",
         configurable=True,
         default_value=DEFAULT_DATA_TIMEOUT_S,
-        description="Seconds without a line before the value becomes No data (default 60)",
+        description="Seconds without a line before the value becomes 0 (default 60)",
     ),
     Property.Number(
         label="Interval",
@@ -442,7 +449,7 @@ class BrewVisionCollectorStatus(_StatusSensor):
     ),
 ])
 class BrewVisionDataStatus(_StatusSensor):
-    """Received when this listener got a line within Timeout seconds."""
+    """1 when this listener got a line within Timeout seconds, else 0."""
 
     title = "BrewVision data"
     running_message = "Data is being received"
