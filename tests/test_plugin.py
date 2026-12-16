@@ -1,6 +1,7 @@
 """Unit tests for the CraftBeerPi listener. CraftBeerPi itself is stubbed."""
 
 import asyncio
+import os
 import subprocess
 import sys
 import threading
@@ -401,6 +402,45 @@ def test_service_install_failure_does_not_raise(monkeypatch):
         await ext._run()
 
     asyncio.run(scenario())
+
+
+def test_startup_uses_the_unresolved_venv_collector(tmp_path, monkeypatch):
+    """CraftBeerPi startup installs the venv script when python is a symlink.
+
+    A later startup sees that unit as current and does not rewrite it.
+    """
+    from tests.test_service import _isolate_lookup, _root_systemctl, _symlinked_venv
+
+    venv, interpreter, script, decoy = _symlinked_venv(tmp_path)
+    unit = tmp_path / "brewvision-collector.service"
+    monkeypatch.setattr(service, "UNIT_PATH", str(unit))
+    monkeypatch.setattr(service, "systemd_present", lambda: True)
+    _isolate_lookup(monkeypatch, interpreter, venv, scripts=None, which=None)
+    calls = []
+    _root_systemctl(monkeypatch, calls)
+
+    config = _Config()
+    config.cache[plugin.MAC_SETTING] = _Setting("AA:BB:CC:DD:EE:FF")
+    config.cache[plugin.AUTO_SETTING] = _Setting("Yes")
+
+    async def start():
+        ext = plugin.BrewVisionService(_service_cbpi(config))
+        await ext.ensure_collector_service()
+        await ext._task
+
+    asyncio.run(start())
+    text = unit.read_text(encoding="utf-8")
+    assert text == service.render_unit(str(script), "AA:BB:CC:DD:EE:FF", "127.0.0.1", 5599, "bt")
+    assert os.path.abspath(decoy) not in text
+    assert any("daemon-reload" in cmd for cmd in calls)
+
+    calls.clear()
+    asyncio.run(start())
+    assert unit.read_text(encoding="utf-8") == text
+    assert calls == [
+        ["systemctl", "is-enabled", service.UNIT_NAME],
+        ["systemctl", "is-active", service.UNIT_NAME],
+    ]
 
 
 def test_service_without_an_event_loop_runs_on_a_thread(monkeypatch):

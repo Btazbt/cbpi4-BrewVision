@@ -15,9 +15,11 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """Install brewvision-collector as a systemd service.
 
-The unit runs the console script from the current virtualenv (the directory
-of ``sys.executable``, then ``shutil.which``). pip has no post-install hook,
-so installation is this command and the CraftBeerPi startup hook.
+The unit runs the console script from the current virtualenv. pipx's
+``bin/python`` is a symlink to the system interpreter, so the script is
+taken from the unresolved interpreter path before any resolved path.
+pip has no post-install hook, so installation is this command and the
+CraftBeerPi startup hook.
 """
 from __future__ import annotations
 
@@ -28,7 +30,9 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
+from pathlib import Path
 
 from .logic import PLACEHOLDER_MAC, validate_mac
 
@@ -121,24 +125,77 @@ def service_user():
     return "root"
 
 
+def _usable_script(path):
+    """Absolute path of an executable file, keeping symlinks in the path.
+
+    ``os.path.abspath`` does not resolve symlinks. A pipx console script has
+    to stay under ``.../venvs/cbpi4/bin`` even when ``bin/python`` points at
+    ``/usr/bin/python3``.
+    """
+    if not path:
+        return None
+    try:
+        candidate = os.path.abspath(os.fspath(path))
+    except (TypeError, ValueError):
+        return None
+    try:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    except OSError:
+        return None
+    return None
+
+
+def _collector_candidates():
+    """Paths that may hold this environment's brewvision-collector script.
+
+    Order matters. Resolving ``sys.executable`` first follows pipx's
+    ``bin/python`` symlink into ``/usr/bin``, and systemd does not put the
+    virtualenv ``bin`` on ``PATH``, so ``shutil.which`` cannot recover.
+    """
+    name = "brewvision-collector"
+    executable = Path(sys.executable)
+    # Unresolved interpreter directory. Do not call Path.resolve() here.
+    yield executable.parent / name
+    prefix = Path(sys.prefix)
+    yield prefix / "bin" / name
+    yield prefix / "Scripts" / name
+    scripts = sysconfig.get_path("scripts")
+    if scripts:
+        yield Path(scripts) / name
+    found = shutil.which(name)
+    if found:
+        yield found
+    try:
+        resolved = executable.resolve()
+    except OSError:
+        return
+    yield resolved.parent / name
+
+
 def collector_executable():
     """Absolute path of this environment's brewvision-collector script.
 
-    Looks beside ``sys.executable`` first, so a pipx virtualenv such as
-    ``.../pipx/venvs/cbpi4/bin/brewvision-collector`` is chosen when CraftBeerPi
-    or the CLI is running from that environment. ``shutil.which`` is the fallback.
+    Search order, first hit wins:
+
+    1. Next to ``sys.executable``, without resolving symlinks.
+    2. ``sys.prefix/bin``, then ``sys.prefix/Scripts`` (Windows).
+    3. ``sysconfig.get_path("scripts")``.
+    4. ``shutil.which``.
+    5. Next to ``sys.executable`` after symlinks are resolved.
+
+    The path is not passed through ``realpath``. ``ExecStart`` and the
+    comparison against an existing unit both use this result, so a unit
+    that already points at the virtualenv script is left as it is.
     """
-    executable = os.path.realpath(sys.executable)
-    sibling = os.path.join(os.path.dirname(executable), "brewvision-collector")
-    if os.path.isfile(sibling) and os.access(sibling, os.X_OK):
-        return os.path.abspath(sibling)
-    found = shutil.which("brewvision-collector")
-    if found:
-        return os.path.abspath(os.path.realpath(found))
+    for candidate in _collector_candidates():
+        path = _usable_script(candidate)
+        if path:
+            return path
     raise ServiceError(
         "Could not find brewvision-collector next to %s. "
         "Install the package in this Python environment and run the command again."
-        % executable
+        % sys.executable
     )
 
 

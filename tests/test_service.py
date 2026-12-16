@@ -58,36 +58,172 @@ def test_render_unit_matches_the_service_contract():
     )
 
 
+def _write_exec(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n")
+    path.chmod(0o755)
+    return path
+
+
+def _isolate_lookup(monkeypatch, executable, prefix, scripts=None, which=None):
+    """Point lookup away from this process's real virtualenv."""
+    monkeypatch.setattr(service.sys, "executable", str(executable))
+    monkeypatch.setattr(service.sys, "prefix", str(prefix))
+
+    def get_path(*_args, **_kwargs):
+        return scripts
+
+    monkeypatch.setattr(service.sysconfig, "get_path", get_path)
+    monkeypatch.setattr(
+        service.shutil,
+        "which",
+        lambda name: which if name == "brewvision-collector" else None,
+    )
+
+
+def _symlinked_venv(tmp_path):
+    """pipx-style layout: bin/python -> another directory's interpreter.
+
+    The console script lives in the venv bin. A decoy next to the resolved
+    interpreter must not be selected. ``which`` is left for the caller.
+    """
+    venv = tmp_path / "pipx" / "venvs" / "cbpi4"
+    bin_dir = venv / "bin"
+    bin_dir.mkdir(parents=True)
+    resolved_dir = tmp_path / "usr" / "bin"
+    resolved_dir.mkdir(parents=True)
+    target = _write_exec(resolved_dir / "python3.11")
+    python3 = resolved_dir / "python3"
+    python3.symlink_to(target.name)
+    interpreter = bin_dir / "python"
+    interpreter.symlink_to(python3)
+    script = _write_exec(bin_dir / "brewvision-collector")
+    decoy = _write_exec(resolved_dir / "brewvision-collector")
+    return venv, interpreter, script, decoy
+
+
+def _root_systemctl(monkeypatch, calls):
+    def fake_run(cmd, capture_output=True, text=True, timeout=60):
+        calls.append(list(cmd))
+        assert cmd[0] != "sudo"
+        if "is-enabled" in cmd:
+            return _completed(cmd, 0, "enabled\n")
+        if "is-active" in cmd:
+            return _completed(cmd, 0, "active\n")
+        return _completed(cmd)
+
+    monkeypatch.setattr(service, "_is_root", lambda: True)
+    monkeypatch.setattr(service, "service_user", lambda: "bt")
+    monkeypatch.setattr(service.subprocess, "run", fake_run)
+
+
 def test_executable_prefers_the_interpreter_directory(tmp_path, monkeypatch):
     py = tmp_path / "python"
     py.write_text("#!/bin/sh\n")
-    script = tmp_path / "brewvision-collector"
-    script.write_text("#!/bin/sh\n")
-    script.chmod(0o755)
-    monkeypatch.setattr(service.sys, "executable", str(py))
-    monkeypatch.setattr(service.shutil, "which", lambda name: "/usr/bin/brewvision-collector")
-    assert service.collector_executable() == os.path.realpath(script)
+    script = _write_exec(tmp_path / "brewvision-collector")
+    empty = tmp_path / "empty-prefix"
+    empty.mkdir()
+    _isolate_lookup(monkeypatch, py, empty, scripts=None, which="/usr/bin/brewvision-collector")
+    assert service.collector_executable() == os.path.abspath(script)
 
 
 def test_executable_falls_back_to_which(tmp_path, monkeypatch):
     py = tmp_path / "python"
     py.write_text("x")
-    monkeypatch.setattr(service.sys, "executable", str(py))
-    monkeypatch.setattr(
-        service.shutil,
-        "which",
-        lambda name: "/opt/bin/brewvision-collector" if name == "brewvision-collector" else None,
-    )
-    assert service.collector_executable() == os.path.abspath("/opt/bin/brewvision-collector")
+    found = _write_exec(tmp_path / "elsewhere" / "brewvision-collector")
+    empty = tmp_path / "empty-prefix"
+    empty.mkdir()
+    _isolate_lookup(monkeypatch, py, empty, scripts=None, which=str(found))
+    assert service.collector_executable() == os.path.abspath(found)
 
 
 def test_executable_missing_is_an_error(tmp_path, monkeypatch):
     py = tmp_path / "python"
     py.write_text("x")
-    monkeypatch.setattr(service.sys, "executable", str(py))
-    monkeypatch.setattr(service.shutil, "which", lambda name: None)
+    empty = tmp_path / "empty-prefix"
+    empty.mkdir()
+    _isolate_lookup(monkeypatch, py, empty, scripts=None, which=None)
     with pytest.raises(service.ServiceError):
         service.collector_executable()
+
+
+def test_executable_keeps_the_unresolved_venv_path(tmp_path, monkeypatch):
+    """pipx: bin/python points at /usr/bin, and PATH does not contain the venv."""
+    venv, interpreter, script, decoy = _symlinked_venv(tmp_path)
+    other = _write_exec(tmp_path / "path-bin" / "brewvision-collector")
+    scripts = _write_exec(tmp_path / "scripts" / "brewvision-collector")
+    _isolate_lookup(
+        monkeypatch,
+        interpreter,
+        venv,
+        scripts=str(scripts.parent),
+        which=str(other),
+    )
+    found = service.collector_executable()
+    assert found == os.path.abspath(script)
+    assert found != os.path.abspath(decoy)
+    assert found != os.path.abspath(other)
+    assert os.path.dirname(found) == os.path.dirname(os.path.abspath(interpreter))
+
+
+def test_executable_uses_prefix_bin_then_scripts_then_which_then_resolved(tmp_path, monkeypatch):
+    """Later locations are used only when the earlier ones have no script."""
+    py_dir = tmp_path / "interp"
+    py = _write_exec(py_dir / "python")
+    prefix = tmp_path / "venv"
+    prefix_script = _write_exec(prefix / "bin" / "brewvision-collector")
+    windows_script = _write_exec(prefix / "Scripts" / "brewvision-collector")
+    scripts_dir = tmp_path / "configured-scripts"
+    scripts_script = _write_exec(scripts_dir / "brewvision-collector")
+    which_script = _write_exec(tmp_path / "path-bin" / "brewvision-collector")
+    resolved_dir = tmp_path / "usr" / "bin"
+    resolved_python = _write_exec(resolved_dir / "python3.11")
+    resolved_script = _write_exec(resolved_dir / "brewvision-collector")
+    link = py_dir / "python-link"
+    link.symlink_to(resolved_python)
+
+    _isolate_lookup(
+        monkeypatch, py, prefix, scripts=str(scripts_dir), which=str(which_script)
+    )
+    assert service.collector_executable() == os.path.abspath(prefix_script)
+
+    prefix_script.unlink()
+    assert service.collector_executable() == os.path.abspath(windows_script)
+
+    windows_script.unlink()
+    assert service.collector_executable() == os.path.abspath(scripts_script)
+
+    _isolate_lookup(
+        monkeypatch, link, prefix, scripts=None, which=str(which_script)
+    )
+    assert service.collector_executable() == os.path.abspath(which_script)
+
+    _isolate_lookup(monkeypatch, link, prefix, scripts=None, which=None)
+    assert service.collector_executable() == os.path.abspath(resolved_script)
+
+
+def test_cli_install_uses_venv_script_and_leaves_a_matching_unit(unit_path, monkeypatch, capsys):
+    venv, interpreter, script, decoy = _symlinked_venv(tmp_path=unit_path.parent)
+    _isolate_lookup(monkeypatch, interpreter, venv, scripts=None, which=None)
+    calls = []
+    _root_systemctl(monkeypatch, calls)
+
+    assert service.run_cli(["install-service", "--mac", MAC]) == 0
+    text = unit_path.read_text(encoding="utf-8")
+    assert text == service.render_unit(str(script), MAC, "127.0.0.1", 5599, "bt")
+    assert os.path.abspath(decoy) not in text
+    assert "ExecStart=%s --mac %s --host 127.0.0.1 --port 5599\n" % (script, MAC) in text
+    assert any("daemon-reload" in cmd for cmd in calls)
+    assert not any("restart" in cmd for cmd in calls)
+
+    calls.clear()
+    assert service.run_cli(["install-service", "--mac", MAC]) == 0
+    assert unit_path.read_text(encoding="utf-8") == text
+    assert calls == [
+        ["systemctl", "is-enabled", service.UNIT_NAME],
+        ["systemctl", "is-active", service.UNIT_NAME],
+    ]
+    assert "already installed and running" in capsys.readouterr().out
 
 
 def test_service_user_prefers_sudo_user_over_root(monkeypatch):
