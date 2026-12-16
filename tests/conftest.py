@@ -2,12 +2,16 @@
 
 import sys
 import types
+from enum import Enum
 
 
 def _install_cbpi_stub():
     cbpi = types.ModuleType("cbpi")
+    cbpi.__path__ = []
     api = types.ModuleType("cbpi.api")
+    api.__path__ = []
     base = types.ModuleType("cbpi.api.base")
+    dataclasses = types.ModuleType("cbpi.api.dataclasses")
 
     class CBPiBase:
         pass
@@ -18,8 +22,9 @@ def _install_cbpi_stub():
             self.id = id
             self.props = props
             self.updates = []
+            self.running = False
 
-        async def push_update(self, value):
+        async def push_update(self, value, mqtt=True):
             self.updates.append(value)
 
     class _Property:
@@ -39,16 +44,24 @@ def _install_cbpi_stub():
 
         return deco
 
+    class NotificationType(Enum):
+        INFO = "info"
+        WARNING = "warning"
+        ERROR = "error"
+        SUCCESS = "success"
+
     api.CBPiSensor = CBPiSensor
     api.Property = Property
     api.parameters = parameters
     api.__all__ = ["CBPiSensor", "Property", "parameters"]
     base.CBPiBase = CBPiBase
+    dataclasses.NotificationType = NotificationType
     cbpi.api = api
 
     sys.modules["cbpi"] = cbpi
     sys.modules["cbpi.api"] = api
     sys.modules["cbpi.api.base"] = base
+    sys.modules["cbpi.api.dataclasses"] = dataclasses
 
 
 def _ensure_module(name, package):
