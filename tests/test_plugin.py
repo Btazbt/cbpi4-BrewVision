@@ -79,9 +79,9 @@ def test_setup_registers_both_sensors():
 
 def test_temperature_conversion_and_mac_normalization():
     sensor = _temp_sensor(
-        **{"MAC Address": "d0-b5-c2-ae-6b-3a", "Unit": "F", "Offset": 1.5}
+        **{"MAC Address": "aa-bb-cc-dd-ee-ff", "Unit": "F", "Offset": 1.5}
     )
-    assert sensor.mac == "D0:B5:C2:AE:6B:3A"
+    assert sensor.mac == "AA:BB:CC:DD:EE:FF"
     assert sensor.get_unit() == "°F"
     assert sensor._convert(0) == 33.5
     assert sensor._convert(100) == 213.5
@@ -104,6 +104,8 @@ def test_defaults_when_properties_are_blank():
         }
     )
     assert sensor.mac == ""
+    assert sensor._config_error
+    assert "placeholder" in sensor._config_error.lower() or "required" in sensor._config_error.lower()
     assert sensor.host == "127.0.0.1"
     assert sensor.port == 5599
     assert sensor.unit == "F"
@@ -133,16 +135,23 @@ def test_message_filtering_and_interval():
 
         sensor._last_push = asyncio.get_event_loop().time() - 1001
         await sensor._on_msg({"mac": "", "temp_c": 10})
-        assert sensor.updates == [21.5, 10]
+        assert sensor.updates == [21.5]
 
     asyncio.run(scenario())
 
 
-def test_blank_mac_accepts_any_thermometer():
+def test_blank_or_placeholder_mac_is_rejected():
     async def scenario():
         sensor = _temp_sensor(**{"MAC Address": "", "Unit": "F", "Interval": 0})
         await sensor._on_msg({"mac": "11:22:33:44:55:66", "temp_c": 0})
-        assert sensor.updates == [32.0]
+        assert sensor.updates == []
+        assert sensor._config_error
+        placeholder = _temp_sensor(
+            **{"MAC Address": "##:##:##:##:##:##", "Unit": "C", "Interval": 0}
+        )
+        await placeholder._on_msg({"mac": "11:22:33:44:55:66", "temp_c": 1})
+        assert placeholder.updates == []
+        assert "placeholder" in placeholder._config_error.lower()
 
     asyncio.run(scenario())
 
@@ -161,7 +170,7 @@ def test_battery_updates_respect_mac_and_interval():
         await sensor._on_msg({"mac": "AA:BB:CC:DD:EE:FF", "temp_c": 20})
         assert sensor.updates == [86]
 
-        sensor._last_push = asyncio.get_event_loop().time() - 31
+        sensor._battery.last_push = asyncio.get_event_loop().time() - 31
         await sensor._on_msg({"mac": "aa:bb:cc:dd:ee:ff", "battery": "70"})
         assert sensor.updates == [86, 70]
 
@@ -219,13 +228,20 @@ def test_hub_parses_json_lines_and_isolates_subscriber_errors():
 
 def test_sensor_start_and_stop_round_trip_a_reading():
     async def scenario():
-        sensor = _temp_sensor(**{"Listen Port": 0, "Unit": "C", "Interval": 0})
+        sensor = _temp_sensor(
+            **{
+                "MAC Address": "AA:BB:CC:DD:EE:FF",
+                "Listen Port": 0,
+                "Unit": "C",
+                "Interval": 0,
+            }
+        )
         await sensor.start()
         assert sensor.running is True
         assert sensor._on_msg in sensor._hub.subs
         port = sensor._hub.server.sockets[0].getsockname()[1]
         _reader, writer = await asyncio.open_connection("127.0.0.1", port)
-        writer.write(b'{"temp_c": 12.5, "battery": 50}\n')
+        writer.write(b'{"mac":"AA:BB:CC:DD:EE:FF","temp_c": 12.5, "battery": 50}\n')
         await writer.drain()
         writer.close()
         await writer.wait_closed()
