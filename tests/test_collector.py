@@ -2,7 +2,6 @@
 
 import json
 import socket
-import threading
 
 import pytest
 
@@ -69,69 +68,74 @@ def test_print_temp_parses_bytes(monkeypatch, capsys):
     assert pushed == {"temp_c": 25.4}
 
 
-def test_push_sends_one_json_line_and_swallows_disconnect():
-    server = socket.socket()
-    server.bind(("127.0.0.1", 0))
-    server.listen(1)
-    server.settimeout(2)
-    port = server.getsockname()[1]
-    received = {}
+def test_push_is_queued_and_writer_sends_one_json_line():
+    """push() must not open the socket itself; the writer task does."""
+    import asyncio
+    import time
 
-    def accept():
-        conn, _addr = server.accept()
-        try:
-            conn.settimeout(2)
-            data = b""
-            while b"\n" not in data:
-                chunk = conn.recv(1024)
-                if not chunk:
-                    break
-                data += chunk
-            received["data"] = data
-        finally:
-            conn.close()
+    async def scenario():
+        received = {}
 
-    thread = threading.Thread(target=accept)
-    thread.start()
-    saved = (
-        collector._push_sock,
-        collector.PUSH_HOST,
-        collector.PUSH_PORT,
-        collector.CURRENT_MAC,
-        collector.LAST_BATTERY,
-    )
-    try:
-        collector._push_sock = None
-        collector.PUSH_HOST = "127.0.0.1"
-        collector.PUSH_PORT = port
-        collector.CURRENT_MAC = "AA:BB:CC:DD:EE:FF"
-        collector.LAST_BATTERY = 86
-        collector.push({"temp_c": 25.4})
-        thread.join(2)
-        assert json.loads(received["data"].decode()) == {
-            "mac": "AA:BB:CC:DD:EE:FF",
-            "temp_c": 25.4,
-            "battery": 86,
-        }
+        async def handler(reader, writer):
+            received["data"] = await reader.readline()
+            writer.close()
+            await writer.wait_closed()
 
-        if collector._push_sock is not None:
-            collector._push_sock.close()
-            collector._push_sock = None
-        collector.PUSH_PORT = port
-        server.close()
-        collector.push({"temp_c": 1})
-    finally:
-        server.close()
-        (
+        server = await asyncio.start_server(handler, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        saved = (
             collector._push_sock,
+            collector._push_queue,
+            collector._push_task,
+            collector._loop,
             collector.PUSH_HOST,
             collector.PUSH_PORT,
             collector.CURRENT_MAC,
             collector.LAST_BATTERY,
-        ) = saved
+        )
+        real_create = socket.create_connection
+
+        def slow_create(*args, **kwargs):
+            time.sleep(0.2)
+            return real_create(*args, **kwargs)
+
+        socket.create_connection = slow_create
+        try:
+            collector.configure_push_target("127.0.0.1", port, "AA:BB:CC:DD:EE:FF")
+            collector.LAST_BATTERY = 86
+            collector.start_push_writer()
+            started = time.monotonic()
+            collector.push({"temp_c": 25.4})
+            assert time.monotonic() - started < 0.15
+            for _ in range(40):
+                if "data" in received:
+                    break
+                await asyncio.sleep(0.05)
+            assert json.loads(received["data"].decode()) == {
+                "mac": "AA:BB:CC:DD:EE:FF",
+                "temp_c": 25.4,
+                "battery": 86,
+            }
+        finally:
+            socket.create_connection = real_create
+            await collector.stop_push_writer()
+            server.close()
+            await server.wait_closed()
+            (
+                collector._push_sock,
+                collector._push_queue,
+                collector._push_task,
+                collector._loop,
+                collector.PUSH_HOST,
+                collector.PUSH_PORT,
+                collector.CURRENT_MAC,
+                collector.LAST_BATTERY,
+            ) = saved
+
+    asyncio.run(scenario())
 
 
-def test_main_parses_destination_and_keyboard_interrupt(monkeypatch):
+def test_main_parses_destination_and_requires_a_real_mac(monkeypatch):
     saved = (collector.PUSH_HOST, collector.PUSH_PORT)
 
     def fake_run(coro):
@@ -142,13 +146,10 @@ def test_main_parses_destination_and_keyboard_interrupt(monkeypatch):
         collector.main(["AA:BB:CC:DD:EE:FF", "10.1.2.3", "5601"])
         assert collector.PUSH_HOST == "10.1.2.3"
         assert collector.PUSH_PORT == 5601
-
-        def interrupted(coro):
-            coro.close()
-            raise KeyboardInterrupt
-
-        monkeypatch.setattr(collector.asyncio, "run", interrupted)
-        collector.main([])
+        with pytest.raises(SystemExit):
+            collector.main([])
+        with pytest.raises(SystemExit):
+            collector.main(["##:##:##:##:##:##"])
     finally:
         collector.PUSH_HOST, collector.PUSH_PORT = saved
 

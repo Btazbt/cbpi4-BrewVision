@@ -12,7 +12,7 @@ def test_c_to_f():
 
 def test_notification_handler_ignores_short_packets(capsys):
     scan.notification_handler(None, bytearray([25]))
-    assert capsys.readouterr().out == ""
+    assert "Ignored reading" in capsys.readouterr().out
 
 
 def test_notification_handler_prints_celsius_and_fahrenheit(capsys):

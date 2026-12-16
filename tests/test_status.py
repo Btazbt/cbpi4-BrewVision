@@ -42,11 +42,11 @@ def _write_cmdline(proc_root, pid, cmdline):
     "cmdline, expected",
     [
         (
-            b"/usr/bin/python3\x00/home/pi/.local/bin/brewvision-collector\x00D0:B5:C2:AE:6B:3A\x00",
+            b"/usr/bin/python3\x00/home/pi/.local/bin/brewvision-collector\x00AA:BB:CC:DD:EE:FF\x00",
             True,
         ),
         (
-            b"sudo\x00/usr/local/bin/brewvision-collector\x00D0:B5:C2:AE:6B:3A\x00",
+            b"sudo\x00/usr/local/bin/brewvision-collector\x00AA:BB:CC:DD:EE:FF\x00",
             True,
         ),
         (
@@ -109,7 +109,7 @@ def test_process_scan_reads_cmdline_only(tmp_path):
     _write_cmdline(
         tmp_path,
         41,
-        b"sudo\x00/opt/other-venv/bin/brewvision-collector\x00D0:B5:C2:AE:6B:3A\x00",
+        b"sudo\x00/opt/other-venv/bin/brewvision-collector\x00AA:BB:CC:DD:EE:FF\x00",
     )
     (tmp_path / "41" / "status").write_text("Uid:\t0\t0\t0\t0\n")
     (tmp_path / "not-a-pid").mkdir()
@@ -169,6 +169,7 @@ def test_existing_sensor_properties_unchanged():
         "Unit",
         "Offset",
         "Interval",
+        "Stale Timeout",
     ]
     assert _labels(plugin.BrewVisionBattery) == [
         "MAC Address",
@@ -224,10 +225,12 @@ def test_temperature_and_battery_still_accept_a_reading():
         battery = plugin.BrewVisionBattery(
             None,
             "b",
-            {"MAC Address": "", "Interval": 30},
+            {"MAC Address": "AA:BB:CC:DD:EE:FF", "Interval": 30},
         )
         assert battery.get_unit() == "%"
-        await battery._on_msg({"mac": "AA", "battery": 80, "temp_c": 10})
+        await battery._on_msg(
+            {"mac": "AA:BB:CC:DD:EE:FF", "battery": 80, "temp_c": 10}
+        )
         assert battery.value == 80
         assert battery.updates == [80]
 
