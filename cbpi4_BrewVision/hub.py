@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,9 @@ class _Hub:
         self.server = None
         self.subs = []
         self.closed = False
+        # Monotonic time of the last non-empty line, or None.
+        self.last_line_at = None
+        self.lines_seen = 0
         self._writers = set()
         self._lock = None
         self._warned_open_bind = False
@@ -168,6 +172,10 @@ class _Hub:
                 line = await reader.readline()
                 if not line:
                     break
+                self.lines_seen += 1
+                # Any non-empty line counts as data, even if it is not JSON.
+                if line.strip():
+                    self.last_line_at = time.monotonic()
                 try:
                     msg = json.loads(line.decode().strip())
                 except Exception:

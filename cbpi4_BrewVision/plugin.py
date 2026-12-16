@@ -23,11 +23,22 @@ thermometer and pushes one JSON object per line:
 
 ``##:##:##:##:##:##`` is a placeholder. The sensor requires the thermometer's
 real MAC address. Default listen address is 127.0.0.1:5599.
+
+There is no controller.py. Collector status is two sensors:
+
+* BrewVision Collector Status — Running / Not running, from the process
+  command line (works if the collector is root or in another venv).
+* BrewVision Data Status — Received / No data, from the last line this
+  listener accepted within Timeout seconds.
+
+CraftBeerPi shows those strings in the sensor Value column (and on a
+dashboard sensor widget). Sensor properties stay configuration inputs.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 from cbpi.api import *
 from cbpi.api.base import CBPiBase
@@ -44,6 +55,16 @@ from .logic import (
     macs_match,
     normalize_mac,
     validate_mac,
+)
+from .status import (
+    DATA_RECEIVED,
+    DEFAULT_CHECK_INTERVAL_S,
+    DEFAULT_DATA_TIMEOUT_S,
+    PROCESS_RUNNING,
+    collector_process_running,
+    data_label,
+    positive_seconds,
+    process_label,
 )
 
 logger = logging.getLogger(__name__)
@@ -302,6 +323,165 @@ class BrewVisionBattery(CBPiSensor):
         return dict(value=self.value)
 
 
+def _notify(cbpi, title, message, good):
+    """Toast a transition. Missing CraftBeerPi notifications are ignored."""
+    if cbpi is None:
+        return
+    notify = getattr(cbpi, "notify", None)
+    if not callable(notify):
+        return
+    try:
+        from cbpi.api.dataclasses import NotificationType
+    except Exception:
+        logger.warning("BrewVision notification skipped; cbpi notifications unavailable")
+        return
+    kind = NotificationType.SUCCESS if good else NotificationType.WARNING
+    try:
+        notify(title, message, kind)
+    except Exception as exc:
+        logger.warning("BrewVision notification failed: %s", exc)
+
+
+class _StatusSensor(CBPiSensor):
+    """Push a short status string. Properties on the subclass stay inputs."""
+
+    title = "BrewVision"
+    stopped_message = "Not running"
+    running_message = "Running"
+
+    def __init__(self, cbpi, id, props):
+        super(_StatusSensor, self).__init__(cbpi, id, props)
+        self.value = ""
+        self._announced = False
+        self.interval = positive_seconds(
+            self.props.get("Interval", DEFAULT_CHECK_INTERVAL_S),
+            DEFAULT_CHECK_INTERVAL_S,
+        )
+
+    def get_unit(self):
+        return ""
+
+    def get_state(self):
+        return dict(value=self.value)
+
+    def _good(self, label):
+        return False
+
+    async def _emit(self, label):
+        changed = self._announced and label != self.value
+        first = not self._announced
+        self.value = label
+        if first or changed:
+            logger.info("%s -> %s", self.title, label)
+        await _push(self, self.value)
+        if changed:
+            if self._good(label):
+                message = self.running_message
+            else:
+                message = self.stopped_message
+            _notify(self.cbpi, self.title, message, self._good(label))
+        self._announced = True
+
+    async def stop(self):
+        self.running = False
+
+
+@parameters([
+    Property.Number(
+        label="Interval",
+        configurable=True,
+        default_value=DEFAULT_CHECK_INTERVAL_S,
+        description="Seconds between process checks (default 5)",
+    ),
+])
+class BrewVisionCollectorStatus(_StatusSensor):
+    """Running when brewvision-collector is on a process command line."""
+
+    title = "BrewVision collector"
+    running_message = "Collector is running"
+    stopped_message = "Collector is not running"
+
+    def _good(self, label):
+        return label == PROCESS_RUNNING
+
+    async def run(self):
+        while self.running:
+            try:
+                await self._emit(process_label(collector_process_running()))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("BrewVision process check failed: %s", exc)
+            await asyncio.sleep(self.interval)
+
+
+@parameters([
+    Property.Text(
+        label="Listen Host",
+        configurable=True,
+        default_value="127.0.0.1",
+        description="Same address as the BrewVision temperature sensor",
+    ),
+    Property.Number(
+        label="Listen Port",
+        configurable=True,
+        default_value=5599,
+        description="Same port as the BrewVision temperature sensor",
+    ),
+    Property.Number(
+        label="Timeout",
+        configurable=True,
+        default_value=DEFAULT_DATA_TIMEOUT_S,
+        description="Seconds without a line before the value becomes No data (default 60)",
+    ),
+    Property.Number(
+        label="Interval",
+        configurable=True,
+        default_value=DEFAULT_CHECK_INTERVAL_S,
+        description="Seconds between checks (default 5)",
+    ),
+])
+class BrewVisionDataStatus(_StatusSensor):
+    """Received when this listener got a line within Timeout seconds."""
+
+    title = "BrewVision data"
+    running_message = "Data is being received"
+    stopped_message = "No data received"
+
+    def __init__(self, cbpi, id, props):
+        super(BrewVisionDataStatus, self).__init__(cbpi, id, props)
+        self.host = str(self.props.get("Listen Host", "127.0.0.1") or "127.0.0.1")
+        self.port = int(float(self.props.get("Listen Port", 5599) or 5599))
+        self.timeout = positive_seconds(
+            self.props.get("Timeout", DEFAULT_DATA_TIMEOUT_S),
+            DEFAULT_DATA_TIMEOUT_S,
+        )
+        self._hub = None
+
+    def _good(self, label):
+        return label == DATA_RECEIVED
+
+    async def start(self):
+        self._hub = _hub(self.host, self.port)
+        try:
+            await self._hub.ensure()
+        except Exception:
+            logger.error("BrewVision data status cannot listen. Is the port already in use?")
+
+    async def run(self):
+        while self.running:
+            try:
+                last = None if self._hub is None else self._hub.last_line_at
+                await self._emit(data_label(last, time.monotonic(), self.timeout))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("BrewVision data check failed: %s", exc)
+            await asyncio.sleep(self.interval)
+
+
 def setup(cbpi: CBPiBase):
     cbpi.plugin.register("BrewVision", BrewVisionSensor)
     cbpi.plugin.register("BrewVision Battery", BrewVisionBattery)
+    cbpi.plugin.register("BrewVision Collector Status", BrewVisionCollectorStatus)
+    cbpi.plugin.register("BrewVision Data Status", BrewVisionDataStatus)

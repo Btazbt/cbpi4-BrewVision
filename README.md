@@ -60,6 +60,42 @@ Restart CraftBeerPi. Add a sensor of type **BrewVision**:
 
 Samples outside **-5°C to 110°C** are dropped. If the probe or the collector goes quiet for the stale timeout, the sensor clears its value so a kettle step does not keep using a frozen temperature.
 
+## Collector status
+
+There is no `controller.py` in this plugin. The process that talks to the thermometer is `brewvision-collector` (`brewvision_collector.py`). CraftBeerPi's sensor form only stores settings, so the live check is two extra sensors. On **Hardware → Sensors**, the **Value** column is updated by the plugin (the same place temperature shows up). You can also drop either sensor on the dashboard; leave Digits at **N/A** so the text is shown as-is. Do not assign these sensors to a kettle — kettle logic expects a number.
+
+Add both:
+
+| Sensor type | Value | What it means |
+|---|---|---|
+| **BrewVision Collector Status** | `Running` or `Not running` | A process command line is `brewvision-collector`, or Python is running `brewvision_collector.py` / `cbpi4_BrewVision.collector`. |
+| **BrewVision Data Status** | `Received` or `No data` | This listener got a non-empty line within **Timeout** seconds (default 60). |
+
+**BrewVision Collector Status** has one setting, **Interval** (default 5 seconds between checks). The check reads `/proc/<pid>/cmdline`. That file is world-readable on Raspberry Pi OS, so the collector still counts when it was started with `sudo`, as root, or from a different virtualenv. The match is the command name, not the Unix user and not the Python path. It does not use `psutil` and it does not need Bluetooth.
+
+**BrewVision Data Status** uses the same **Listen Host** and **Listen Port** as the temperature sensor (`127.0.0.1` and `5599`). **Timeout** is how long a quiet listener stays `Received` before it flips to `No data`. A client that is connected but not sending lines stays `No data`. The temperature and battery sensors keep working on the same port; this sensor does not open a second connection.
+
+When a value changes after the first reading, CraftBeerPi raises a notification (lower-right toast): collector running or not, and data received or not. The first reading after CraftBeerPi starts does not notify, so a restart while the collector is stopped stays quiet until the state actually changes.
+
+Check it on the Pi after upgrading and restarting CraftBeerPi:
+
+1. Hardware → Sensors → add **BrewVision Collector Status** and **BrewVision Data Status** (host `127.0.0.1`, port `5599`, timeout `60`).
+2. With the collector stopped, the values settle on `Not running` and `No data`.
+3. Start the collector, including under sudo or another venv:
+
+```bash
+sudo $(which brewvision-collector) ##:##:##:##:##:##
+```
+
+4. Within one interval, Collector Status becomes `Running`. After a line arrives, Data Status becomes `Received`.
+5. Stop the collector. Collector Status returns to `Not running` on the next check. Data Status stays `Received` until Timeout seconds pass with no line, then `No data`.
+
+From a shell, the same process check is the command line (owner does not matter):
+
+```bash
+pgrep -af '[b]rewvision-collector|[b]rewvision_collector.py'
+```
+
 ## Find the BrewVision MAC
 
 After `pip install "cbpi4-BrewVision[collector]"`:
@@ -116,6 +152,7 @@ Leave `brewvision-collector` running. It reconnects on its own. Do not restart C
 ## Changelog
 
 - **Unreleased** – Reconnect with capped backoff, stale-reading watchdog, -5°C..110°C checks, battery polling, opt-in adapter reset, and a required MAC (no built-in address).
+- **0.4.0** – Two sensors on Hardware → Sensors: **BrewVision Collector Status** (`Running` / `Not running`, from the collector command line) and **BrewVision Data Status** (`Received` / `No data`, last listener line within Timeout). Notifications when either value changes. Sensor pushes work with stock CraftBeerPi, whose `push_update` is synchronous.
 - **0.3.0** – Plugin is a TCP listener only. Bluetooth moved to `brewvision_collector.py` / `brewvision-collector`.
 - **0.2.0** – BlueZ inside the plugin (could hang CBPi startup).
 - **0.1.0** – Bleak inside the plugin.
