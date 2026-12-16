@@ -151,7 +151,7 @@ Leave `brewvision-collector` running. It reconnects on its own. Do not restart C
 
 ## Changelog
 
-- **Unreleased** – Reconnect with capped backoff, stale-reading watchdog, -5°C..110°C checks, battery polling, opt-in adapter reset, and a required MAC (no built-in address).
+- **0.5.0** – Collector reconnects with capped backoff after a drop or BlueZ error, clears a stale temperature, and rejects readings outside -5°C to 110°C. Battery level is polled about once a minute. Adapter reset and unpair stay opt-in. A real MAC address is required; there is no built-in address.
 - **0.4.1** – **BrewVision Collector Status** and **BrewVision Data Status** report `1` / `0` instead of text. Stock CraftBeerPi 4.4.1a1 with cbpi4gui 0.3.13 formats sensor values as numbers, and a text value blanked Hardware → Sensors after the first websocket update. Toasts stay human-readable. On a dashboard widget, set Digits to `0`.
 - **0.4.0** – Two sensors on Hardware → Sensors: **BrewVision Collector Status** (`Running` / `Not running`, from the collector command line) and **BrewVision Data Status** (`Received` / `No data`, last listener line within Timeout). Notifications when either value changes. Sensor pushes work with stock CraftBeerPi, whose `push_update` is synchronous.
 - **0.3.0** – Plugin is a TCP listener only. Bluetooth moved to `brewvision_collector.py` / `brewvision-collector`.
