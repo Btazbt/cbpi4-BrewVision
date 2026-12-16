@@ -3,10 +3,13 @@
 import asyncio
 import subprocess
 import sys
+import threading
+import time
+from types import SimpleNamespace
 
 import pytest
 
-from cbpi4_BrewVision import plugin
+from cbpi4_BrewVision import plugin, service
 from cbpi4_BrewVision import setup as package_setup
 
 
@@ -75,6 +78,8 @@ def test_setup_registers_both_sensors():
     package_setup(FakeCbpi())
     assert registered["BrewVision"].__name__ == "BrewVisionSensor"
     assert registered["BrewVision Battery"].__name__ == "BrewVisionBattery"
+    assert registered["BrewVision Service"] is plugin.BrewVisionService
+    assert plugin.BrewVisionService.ensure_collector_service.on_startup is True
 
 
 def test_temperature_conversion_and_mac_normalization():
@@ -256,3 +261,160 @@ def test_sensor_start_and_stop_round_trip_a_reading():
         assert sensor._on_msg not in sensor._hub.subs
 
     asyncio.run(scenario())
+
+
+class _Setting:
+    def __init__(self, value):
+        self.value = value
+
+
+class _Config:
+    def __init__(self):
+        self.cache = {}
+        self.added = []
+
+    async def add(self, name, value, type, description, source="craftbeerpi", options=None):
+        self.added.append(
+            {
+                "name": name,
+                "value": value,
+                "type": type,
+                "source": source,
+                "options": options,
+            }
+        )
+        self.cache[name] = _Setting(value)
+
+
+def _service_cbpi(config=None, sensors=None, register=True):
+    cbpi = SimpleNamespace(
+        config=config if config is not None else _Config(),
+        sensor=SimpleNamespace(data=list(sensors or [])),
+    )
+    if register:
+        cbpi.register = lambda *args, **kwargs: None
+    return cbpi
+
+
+def _thermometer(mac="AA:BB:CC:DD:EE:FF", host="10.0.0.5", port=5602, kind="BrewVision"):
+    return SimpleNamespace(
+        type=kind,
+        props={
+            "MAC Address": mac,
+            "Listen Host": host,
+            "Listen Port": port,
+        },
+    )
+
+
+def test_service_settings_default_to_on_and_are_not_overwritten():
+    async def scenario():
+        config = _Config()
+        ext = plugin.BrewVisionService(_service_cbpi(config))
+        assert await ext._resolve_target() is None
+        names = [item["name"] for item in config.added]
+        assert names == [plugin.MAC_SETTING, plugin.AUTO_SETTING]
+        auto = next(item for item in config.added if item["name"] == plugin.AUTO_SETTING)
+        assert auto["value"] == "Yes"
+        assert auto["source"] == "cbpi4-BrewVision"
+        assert config.cache[plugin.MAC_SETTING].value == ""
+
+        config.cache[plugin.MAC_SETTING] = _Setting("AA:BB:CC:DD:EE:FF")
+        config.cache[plugin.AUTO_SETTING] = _Setting("No")
+        added = len(config.added)
+        assert await ext._resolve_target() is None
+        assert len(config.added) == added
+        assert config.cache[plugin.AUTO_SETTING].value == "No"
+        assert config.cache[plugin.MAC_SETTING].value == "AA:BB:CC:DD:EE:FF"
+
+    asyncio.run(scenario())
+
+
+def test_service_uses_sensor_mac_when_the_setting_is_empty():
+    async def scenario():
+        config = _Config()
+        config.cache[plugin.MAC_SETTING] = _Setting("")
+        config.cache[plugin.AUTO_SETTING] = _Setting("Yes")
+        sensors = [
+            _thermometer("11:22:33:44:55:66", "127.0.0.1", 1, "BrewVision Battery"),
+            _thermometer("aa-bb-cc-dd-ee-ff", "10.0.0.5", "5602", "BrewVision"),
+        ]
+        ext = plugin.BrewVisionService(_service_cbpi(config, sensors))
+        assert await ext._resolve_target() == ("AA:BB:CC:DD:EE:FF", "10.0.0.5", 5602)
+
+        config.cache[plugin.MAC_SETTING] = _Setting("BB:BB:BB:BB:BB:BB")
+        assert await ext._resolve_target() == ("BB:BB:BB:BB:BB:BB", "10.0.0.5", 5602)
+
+    asyncio.run(scenario())
+
+
+def test_service_install_does_not_block_startup(monkeypatch):
+    release = threading.Event()
+    called = threading.Event()
+
+    def slow(mac, host, port, noninteractive=False, **kwargs):
+        called.set()
+        assert noninteractive is True
+        assert mac == "AA:BB:CC:DD:EE:FF"
+        release.wait(3)
+        return service.ServiceResult(True, "installed", "ok")
+
+    monkeypatch.setattr(plugin, "install_service", slow)
+
+    async def scenario():
+        config = _Config()
+        config.cache[plugin.MAC_SETTING] = _Setting("AA:BB:CC:DD:EE:FF")
+        config.cache[plugin.AUTO_SETTING] = _Setting("Yes")
+        ext = plugin.BrewVisionService(_service_cbpi(config))
+        started = time.monotonic()
+        await ext.ensure_collector_service()
+        assert time.monotonic() - started < 0.5
+        try:
+            for _ in range(100):
+                if called.is_set():
+                    break
+                await asyncio.sleep(0.02)
+            assert called.is_set()
+        finally:
+            release.set()
+        await ext._task
+
+    asyncio.run(scenario())
+
+
+def test_service_install_failure_does_not_raise(monkeypatch):
+    monkeypatch.setattr(
+        plugin,
+        "install_service",
+        lambda *args, **kwargs: service.ServiceResult(
+            False,
+            "failed",
+            "Run: brewvision-collector install-service --mac AA:BB:CC:DD:EE:FF",
+        ),
+    )
+
+    async def scenario():
+        config = _Config()
+        config.cache[plugin.MAC_SETTING] = _Setting("AA:BB:CC:DD:EE:FF")
+        config.cache[plugin.AUTO_SETTING] = _Setting("Yes")
+        ext = plugin.BrewVisionService(_service_cbpi(config))
+        await ext._run()
+
+    asyncio.run(scenario())
+
+
+def test_service_without_an_event_loop_runs_on_a_thread(monkeypatch):
+    called = []
+
+    def record(*args, **kwargs):
+        called.append((args, kwargs))
+        return service.ServiceResult(True, "installed", "ok")
+
+    monkeypatch.setattr(plugin, "install_service", record)
+    cbpi = SimpleNamespace(sensor=SimpleNamespace(data=[_thermometer()]))
+    ext = plugin.BrewVisionService(cbpi)
+    assert isinstance(ext._task, threading.Thread)
+    ext._task.join(2)
+    assert called
+    assert called[0][0][0] == "AA:BB:CC:DD:EE:FF"
+    assert called[0][1]["noninteractive"] is True

@@ -50,17 +50,46 @@ def _install_cbpi_stub():
         ERROR = "error"
         SUCCESS = "success"
 
+    class CBPiExtension:
+        def __init__(self, cbpi=None, *args, **kwargs):
+            self.cbpi = cbpi
+
+    def on_startup(name, order=0):
+        def deco(func):
+            func.on_startup = True
+            func.name = name
+            func.order = order
+            return func
+
+        return deco
+
+    class ConfigType(Enum):
+        STRING = "string"
+        NUMBER = "number"
+        SELECT = "select"
+
     api.CBPiSensor = CBPiSensor
+    api.CBPiExtension = CBPiExtension
     api.Property = Property
     api.parameters = parameters
-    api.__all__ = ["CBPiSensor", "Property", "parameters"]
+    api.on_startup = on_startup
+    api.__all__ = [
+        "CBPiSensor",
+        "CBPiExtension",
+        "Property",
+        "parameters",
+        "on_startup",
+    ]
     base.CBPiBase = CBPiBase
     dataclasses.NotificationType = NotificationType
     cbpi.api = api
+    config_mod = types.ModuleType("cbpi.api.config")
+    config_mod.ConfigType = ConfigType
 
     sys.modules["cbpi"] = cbpi
     sys.modules["cbpi.api"] = api
     sys.modules["cbpi.api.base"] = base
+    sys.modules["cbpi.api.config"] = config_mod
     sys.modules["cbpi.api.dataclasses"] = dataclasses
 
 
